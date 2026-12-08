@@ -17,6 +17,7 @@ abstract class TonicAudioServiceInterface {
   /// [strength] - Volume level 0.0-1.0 (default: 0.5)
   Future<void> dispenseTonic(
     Tonic tonic, {
+    bool isPreview = false,
     int dosageMinutes = 30,
     double strength = 0.5,
   });

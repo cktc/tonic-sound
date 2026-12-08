@@ -15,10 +15,12 @@ class PlaybackProvider extends ChangeNotifier {
   PlaybackProvider({
     required TonicAudioService audioService,
     StorageService? storageService,
-  })  : _audioService = audioService,
-        _storageService = storageService {
+  }) : _audioService = audioService,
+       _storageService = storageService {
     // Subscribe to audio service state changes
     _subscription = _audioService.stateStream.listen(_onStateChanged);
+
+    restoreSelection();
 
     // Initialize volume sync with system
     _initVolumeSync();
@@ -29,8 +31,7 @@ class PlaybackProvider extends ChangeNotifier {
   final AnalyticsService _analytics = AnalyticsService.instance;
   StreamSubscription<PlaybackState>? _subscription;
   StreamSubscription<double>? _volumeSubscription;
-  bool _isUpdatingVolume = false;  // Prevent feedback loops
-  DateTime? _playbackStartTime;  // Track session start for elapsed time
+  bool _isUpdatingVolume = false; // Prevent feedback loops
 
   /// Current playback state
   PlaybackState get state => _audioService.currentState;
@@ -104,7 +105,7 @@ class PlaybackProvider extends ChangeNotifier {
 
   /// Select a Tonic for the counter
   /// If playback is active, switches to the new sound immediately
-  void selectTonic(Tonic tonic) {
+  void selectTonic(Tonic tonic, {bool remember = true}) {
     final wasPlaying = isPlaying || isPaused;
     final previousSoundId = _currentSoundId;
 
@@ -115,13 +116,13 @@ class PlaybackProvider extends ChangeNotifier {
 
     // If playback was active, switch to the new sound
     if (wasPlaying && previousSoundId != tonic.id) {
-      _switchToCurrentSound();
+      _switchToCurrentSound(remember: remember);
     }
   }
 
   /// Select a Botanical for the counter
   /// If playback is active, switches to the new sound immediately
-  void selectBotanical(Botanical botanical) {
+  void selectBotanical(Botanical botanical, {bool remember = true}) {
     final wasPlaying = isPlaying || isPaused;
     final previousSoundId = _currentSoundId;
 
@@ -131,49 +132,34 @@ class PlaybackProvider extends ChangeNotifier {
 
     // If playback was active, switch to the new sound
     if (wasPlaying && previousSoundId != botanical.id) {
-      _switchToCurrentSound();
+      _switchToCurrentSound(remember: remember);
     }
   }
 
   /// Switch audio to the currently selected sound (used when changing sounds mid-playback)
-  Future<void> _switchToCurrentSound() async {
-    // Track the sound switch
-    _analytics.trackPlaybackStopped(
-      soundId: _currentSoundId,
-      soundType: _soundType,
-      elapsedMinutes: _elapsedMinutes,
-      intendedDosageMinutes: _dosageMinutes,
-      completedDosage: false,
-      stopReason: 'sound_switched',
-    );
+  Future<void> _switchToCurrentSound({required bool remember}) async {
+    final remainingMinutes = (state.remainingSeconds / 60).ceil();
+    await _play(remainingMinutes, remember: remember);
+  }
 
-    // Get remaining time from current state to continue the session
-    final remainingSeconds = state.remainingSeconds;
-    final remainingMinutes = (remainingSeconds / 60).ceil();
+  String? get playbackError => _audioService.playbackError;
 
-    // Start the new sound with the remaining time
-    _playbackStartTime = DateTime.now();
-
-    _analytics.trackPlaybackStarted(
-      soundId: _currentSoundId,
-      soundType: _soundType,
-      dosageMinutes: remainingMinutes,
-      strength: _strength,
-    );
-
-    if (_soundType == SoundType.tonic) {
-      await _audioService.dispenseTonic(
-        _selectedTonic,
-        dosageMinutes: remainingMinutes,
-        strength: _strength,
-      );
-    } else if (_selectedBotanical != null) {
-      await _audioService.dispenseBotanical(
-        _selectedBotanical!,
-        dosageMinutes: remainingMinutes,
-        strength: _strength,
-      );
-    }
+  void restoreSelection() {
+    final prefs = _storageService?.getPreferences();
+    _selectedTonic =
+        Tonic.byId(prefs?.lastSelectedTonicId ?? '') ?? Tonic.defaultTonic;
+    _selectedBotanical = prefs?.lastUsedSoundType == SoundType.botanical.name
+        ? Botanical.byId(prefs?.lastSelectedBotanicalId ?? '')
+        : null;
+    _soundType = _selectedBotanical == null
+        ? SoundType.tonic
+        : SoundType.botanical;
+    _dosageMinutes =
+        prefs?.onboardingComplete == true &&
+            (prefs?.defaultDosageMinutes ?? 0) > 0
+        ? prefs!.defaultDosageMinutes
+        : 480;
+    notifyListeners();
   }
 
   /// Set the dosage duration
@@ -230,93 +216,54 @@ class PlaybackProvider extends ChangeNotifier {
       ? _selectedTonic.id
       : _selectedBotanical?.id ?? '';
 
-  /// Get elapsed minutes since playback started
-  double get _elapsedMinutes {
-    if (_playbackStartTime == null) return 0;
-    return DateTime.now().difference(_playbackStartTime!).inSeconds / 60.0;
-  }
-
   /// Dispense the currently selected sound (start playback)
-  Future<void> dispense() async {
-    _playbackStartTime = DateTime.now();
+  Future<void> dispense({bool remember = true}) =>
+      _play(_dosageMinutes, remember: remember);
 
-    // Track playback started
-    _analytics.trackPlaybackStarted(
-      soundId: _currentSoundId,
-      soundType: _soundType,
-      dosageMinutes: _dosageMinutes,
-      strength: _strength,
-    );
-
-    if (_soundType == SoundType.tonic) {
+  Future<void> _play(int minutes, {required bool remember}) async {
+    final tonic = _selectedTonic;
+    final botanical = _selectedBotanical;
+    final soundType = _soundType;
+    if (botanical == null) {
       await _audioService.dispenseTonic(
-        _selectedTonic,
-        dosageMinutes: _dosageMinutes,
+        tonic,
+        isPreview: !remember,
+        dosageMinutes: minutes,
         strength: _strength,
       );
-    } else if (_selectedBotanical != null) {
+    } else {
       await _audioService.dispenseBotanical(
-        _selectedBotanical!,
-        dosageMinutes: _dosageMinutes,
+        botanical,
+        dosageMinutes: minutes,
         strength: _strength,
       );
     }
-  }
+    if (_audioService.playbackError != null || !remember) return;
 
-  /// Cap the bottle (stop playback)
-  Future<void> cap() async {
-    final elapsed = _elapsedMinutes;
-    final completedDosage = elapsed >= _dosageMinutes * 0.9; // 90% threshold
-
-    // Track playback stopped
-    _analytics.trackPlaybackStopped(
-      soundId: _currentSoundId,
-      soundType: _soundType,
-      elapsedMinutes: elapsed,
-      intendedDosageMinutes: _dosageMinutes,
-      completedDosage: completedDosage,
-      stopReason: 'manual',
-    );
-
-    // Track first playback completed (one-time activation event)
-    // Fires when user completes at least 1 minute of playback for the first time
-    final storage = _storageService;
-    if (storage != null &&
-        !storage.isFirstPlaybackCompleted() &&
-        elapsed >= 1.0) {
-      _analytics.trackFirstPlaybackCompleted(
-        soundId: _currentSoundId,
-        soundType: _soundType,
-        elapsedMinutes: elapsed,
-        daysSinceInstall: storage.getDaysSinceInstall(),
-        sessionNumber: storage.getSessionCount(),
+    try {
+      await _storageService?.updatePreferences(
+        lastSelectedTonicId: tonic.id,
+        lastSelectedBotanicalId: botanical?.id,
+        lastUsedSoundType: soundType.name,
+        defaultDosageMinutes: _dosageMinutes,
       );
-      await storage.markFirstPlaybackCompleted();
-      // Flush immediately - this is a critical one-time activation event
-      _analytics.flush();
+    } catch (error) {
+      debugPrint('[PlaybackProvider] Could not save last sound: $error');
     }
-
-    _playbackStartTime = null;
-    await _audioService.cap();
   }
 
-  /// Pause playback
-  Future<void> pause() async {
-    _analytics.trackPlaybackPaused(
-      soundId: _currentSoundId,
-      elapsedMinutes: _elapsedMinutes,
-    );
-    await _audioService.pause();
+  Future<bool> cap() async {
+    try {
+      await _audioService.cap();
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
-  /// Resume playback
-  Future<void> resume() async {
-    _analytics.trackPlaybackResumed(
-      soundId: _currentSoundId,
-      elapsedMinutes: _elapsedMinutes,
-    );
-    await _audioService.resume();
-  }
+  Future<void> pause() => _audioService.pause();
+
+  Future<void> resume() => _audioService.resume();
 
   /// Toggle between play and pause
   Future<void> togglePlayPause() async {

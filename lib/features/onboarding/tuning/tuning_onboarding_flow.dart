@@ -12,11 +12,7 @@ import 'screens/volume_check_screen.dart';
 import 'screens/tuning_transition_screen.dart';
 
 /// User's goal selection from step 1
-enum TuningGoal {
-  sleep,
-  focus,
-  unwind,
-}
+enum TuningGoal { sleep, focus, unwind }
 
 /// Tuning onboarding state
 class TuningState {
@@ -50,7 +46,8 @@ class TuningState {
       strength: strength ?? this.strength,
       dosageMinutes: dosageMinutes ?? this.dosageMinutes,
       soundSamplesCount: soundSamplesCount ?? this.soundSamplesCount,
-      volumeAdjustmentsCount: volumeAdjustmentsCount ?? this.volumeAdjustmentsCount,
+      volumeAdjustmentsCount:
+          volumeAdjustmentsCount ?? this.volumeAdjustmentsCount,
     );
   }
 
@@ -82,10 +79,7 @@ class TuningState {
 /// Sound-first onboarding flow.
 /// Sound plays immediately. Questions tune it in real-time.
 class TuningOnboardingFlow extends StatefulWidget {
-  const TuningOnboardingFlow({
-    super.key,
-    required this.onComplete,
-  });
+  const TuningOnboardingFlow({super.key, required this.onComplete});
 
   final VoidCallback onComplete;
 
@@ -98,6 +92,7 @@ class _TuningOnboardingFlowState extends State<TuningOnboardingFlow> {
   TuningState _state = const TuningState();
   DateTime? _startTime;
   bool _soundStarted = false;
+  bool _finishing = false;
 
   final AnalyticsService _analytics = AnalyticsService.instance;
 
@@ -106,37 +101,35 @@ class _TuningOnboardingFlowState extends State<TuningOnboardingFlow> {
     super.initState();
     _startTime = DateTime.now();
 
-    // Start sound after first frame is rendered
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!_soundStarted && mounted) {
-        _soundStarted = true;
-        _startInitialSound();
-      }
-    });
   }
 
-  /// Start playing pink noise immediately at 40%
   Future<void> _startInitialSound() async {
-    if (!mounted) return;
-
+    if (_soundStarted || _finishing) return;
+    _soundStarted = true;
     try {
       final playback = context.read<PlaybackProvider>();
 
       // Select pink noise (Rest) as initial sound
       final initialTonic = Tonic.byId('rest')!;
-      playback.selectTonic(initialTonic);
-      playback.setStrength(0.4);
+      await playback.cap();
+      if (!mounted || _finishing) return;
+      playback.selectTonic(initialTonic, remember: false);
+      _state = _state.copyWith(strength: playback.strength);
       playback.setDosage(480); // Long duration for preview
 
       // Start playback
-      await playback.dispense();
+      await playback.dispense(remember: false);
+
+      if (!mounted || _finishing) return;
+      setState(() => _currentStep = 1);
 
       // Track tuning started
       _analytics.track('tuning_started', {
         'initial_sound': 'rest',
-        'initial_strength': 0.4,
+        'initial_strength': playback.strength,
       });
     } catch (e) {
+      _soundStarted = false;
       debugPrint('[TuningOnboarding] Error starting sound: $e');
     }
   }
@@ -150,7 +143,7 @@ class _TuningOnboardingFlowState extends State<TuningOnboardingFlow> {
     final dosage = TuningState.dosageForGoal(goal);
 
     // Crossfade to the new sound
-    playback.selectTonic(tonic);
+    playback.selectTonic(tonic, remember: false);
 
     // Haptic feedback
     Haptics.vibrate(HapticsType.medium);
@@ -185,7 +178,7 @@ class _TuningOnboardingFlowState extends State<TuningOnboardingFlow> {
     final playback = context.read<PlaybackProvider>();
 
     // Crossfade to the sampled sound
-    playback.selectTonic(tonic);
+    playback.selectTonic(tonic, remember: false);
 
     // Haptic feedback
     Haptics.vibrate(HapticsType.light);
@@ -272,31 +265,35 @@ class _TuningOnboardingFlowState extends State<TuningOnboardingFlow> {
   }
 
   /// Handle skip
-  void _onSkip() {
+  Future<void> _onSkip() async {
+    if (_finishing) return;
+    _finishing = true;
     final playback = context.read<PlaybackProvider>();
 
     // Track skip
+    _analytics.trackOnboardingSkipped(atScreen: _currentStep == 0 ? 'intro' : 'goal', quizStarted: false);
     _analytics.track('tuning_skipped', {
       'at_step': _currentStep,
       'time_before_skip': DateTime.now().difference(_startTime!).inSeconds,
     });
 
-    // Apply defaults: Pink, 40%, 30min
+    // Keep device volume and start a 30-minute pink noise session.
     final defaultTonic = Tonic.byId('rest')!;
+    await playback.cap();
+    if (!mounted) return;
     playback.selectTonic(defaultTonic);
-    playback.setStrength(0.4);
     playback.setDosage(30);
 
-    // Cap current preview and restart with correct settings
-    playback.cap();
-    playback.dispense();
-
-    // Complete onboarding
-    _completeOnboarding();
+    await _completeOnboarding(method: 'skipped');
+    if (!mounted) return;
+    await playback.dispense();
+    if (mounted) widget.onComplete();
   }
 
   /// Complete the tuning flow
-  void _onTransitionComplete() {
+  Future<void> _onTransitionComplete() async {
+    if (_finishing) return;
+    _finishing = true;
     final playback = context.read<PlaybackProvider>();
 
     // Apply final settings
@@ -304,13 +301,11 @@ class _TuningOnboardingFlowState extends State<TuningOnboardingFlow> {
     final finalStrength = _state.strength;
     final finalDosage = _state.dosageMinutes;
 
+    await playback.cap();
+    if (!mounted) return;
     playback.selectTonic(finalTonic);
     playback.setStrength(finalStrength);
     playback.setDosage(finalDosage);
-
-    // Cap preview session and start real session
-    playback.cap();
-    playback.dispense();
 
     // Track completion
     final totalDuration = DateTime.now().difference(_startTime!).inSeconds;
@@ -325,23 +320,19 @@ class _TuningOnboardingFlowState extends State<TuningOnboardingFlow> {
     // Haptic feedback
     Haptics.vibrate(HapticsType.success);
 
-    // Complete onboarding
-    _completeOnboarding();
+    await _completeOnboarding(method: 'tuning_completed');
+    if (!mounted) return;
+    await playback.dispense();
+    if (mounted) widget.onComplete();
   }
 
   /// Mark onboarding complete and transition to main app
-  Future<void> _completeOnboarding() async {
+  Future<void> _completeOnboarding({required String method}) async {
     final onboarding = context.read<OnboardingProvider>();
 
-    // Update analytics
-    _analytics.trackOnboardingCompleted(method: 'tuning_completed');
-    _analytics.registerSuperProperties(onboardingComplete: true);
-
-    // Mark complete in storage
     await onboarding.completeOnboarding();
-
-    // Notify parent
-    widget.onComplete();
+    _analytics.registerSuperProperties(onboardingComplete: true);
+    _analytics.trackOnboardingCompleted(method: method);
   }
 
   @override
@@ -355,10 +346,12 @@ class _TuningOnboardingFlowState extends State<TuningOnboardingFlow> {
   Widget _buildCurrentStep() {
     switch (_currentStep) {
       case 0:
-        // Intro: "Finding your frequency..."
+        // Begin reading device volume before the listener chooses a sound.
+        context.read<PlaybackProvider>();
         return TuningIntroScreen(
           key: const ValueKey('intro'),
-          onComplete: () => setState(() => _currentStep = 1),
+          onPreview: _startInitialSound,
+          onPlay: _onSkip,
         );
       case 1:
         // Step 1: Goal selection

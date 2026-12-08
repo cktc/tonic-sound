@@ -160,6 +160,7 @@ class _CounterScreenState extends State<CounterScreen> {
                       const SizedBox(height: 16),
                       // Bottle - the sole control
                       TonicBottle(
+                        dosageMinutes: playback.dosageMinutes,
                         tonic: playback.soundType == SoundType.tonic
                             ? playback.selectedTonic
                             : null,
@@ -181,6 +182,11 @@ class _CounterScreenState extends State<CounterScreen> {
                         onChanged: (value) => playback.setStrength(value),
                         enabled: true,
                       ),
+                      if (playback.playbackError case final message?)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 16),
+                          child: Semantics(liveRegion: true, child: Text(message)),
+                        ),
                       // Warning only for high volume
                       if (playback.safetyLevel == SafetyLevel.high && !playback.isPlaying)
                         Padding(

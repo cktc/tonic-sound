@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:provider/provider.dart';
@@ -132,10 +133,10 @@ class _TonicAppState extends State<TonicApp> {
       final storageService = context.read<StorageService>();
       final preferencesProvider = context.read<PreferencesProvider>();
       final onboardingComplete = preferencesProvider.onboardingComplete;
-      _isFirstLaunch = !onboardingComplete;
 
       // Record new session and get session metadata
       final sessionData = await storageService.recordNewSession();
+      _isFirstLaunch = sessionData['isFirstSession'] as bool;
 
       // Track session started (for retention cohort analysis)
       AnalyticsService.instance.trackSessionStarted(
@@ -149,7 +150,7 @@ class _TonicAppState extends State<TonicApp> {
       if (_isFirstLaunch) {
         AnalyticsService.instance.trackAppInstalled(
           version: BuildInfo.version,
-          platform: 'ios', // iOS-only app
+          platform: defaultTargetPlatform.name,
         );
       }
 

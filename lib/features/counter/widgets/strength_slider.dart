@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:google_fonts/google_fonts.dart';
 import 'package:haptic_feedback/haptic_feedback.dart';
 import '../../../shared/constants/test_keys.dart';
 import '../../../shared/theme/tonic_colors.dart';

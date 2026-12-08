@@ -3,10 +3,14 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:provider/provider.dart';
 import '../../core/analytics/analytics_service.dart';
 import '../../core/utils/build_info.dart';
+import '../../core/storage/storage_service.dart';
+import '../counter/counter_provider.dart';
 import '../../shared/constants/test_keys.dart';
+import '../../shared/navigation/app_router.dart';
 import '../../shared/providers/preferences_provider.dart';
 import '../../shared/theme/tonic_colors.dart';
 import '../onboarding/onboarding_provider.dart';
+import '../onboarding/tuning/tuning_onboarding_flow.dart';
 
 /// Lab Notes screen - elegant apothecary-style settings and information.
 /// Features Victorian design elements and refined interactions.
@@ -62,8 +66,21 @@ class SettingsScreen extends StatelessWidget {
 
                           await onboarding.resetOnboarding();
                           if (context.mounted) {
-                            Navigator.of(context).pushNamedAndRemoveUntil(
-                              '/',
+                            // Navigate to onboarding flow, replacing entire stack
+                            Navigator.of(context).pushAndRemoveUntil(
+                              MaterialPageRoute(
+                                builder: (context) => TuningOnboardingFlow(
+                                  onComplete: () {
+                                    // Return to main app after onboarding
+                                    Navigator.of(context).pushAndRemoveUntil(
+                                      MaterialPageRoute(
+                                        builder: (context) => const AppShell(),
+                                      ),
+                                      (route) => false,
+                                    );
+                                  },
+                                ),
+                              ),
                               (route) => false,
                             );
                           }
@@ -89,9 +106,23 @@ class SettingsScreen extends StatelessWidget {
                           confirmed: confirm == true,
                         );
 
-                        if (confirm == true) {
-                          await prefs.resetPreferences();
-                          await onboarding.resetOnboarding();
+                        if (confirm == true && context.mounted) {
+                          final playback = context.read<PlaybackProvider>();
+                          final storage = context.read<StorageService>();
+                          try {
+                            if (!await playback.cap()) throw StateError('Playback stop failed');
+                            await storage.clearAll();
+                            await prefs.resetPreferences();
+                            await onboarding.resetOnboarding();
+                            playback.restoreSelection();
+                          } catch (_) {
+                            if (context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(content: Text('Couldn’t reset all data. Please try again.')),
+                              );
+                            }
+                            return;
+                          }
                           if (context.mounted) {
                             ScaffoldMessenger.of(context).showSnackBar(
                               SnackBar(

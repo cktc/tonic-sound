@@ -14,16 +14,20 @@ class TonicBottle extends StatefulWidget {
     this.tonic,
     this.botanical,
     required this.isDispensing,
+    required this.dosageMinutes,
     required this.onTap,
     this.isPaused = false,
     this.onLongPress,
     this.progress = 0.0,
-  }) : assert(tonic != null || botanical != null,
-            'Either tonic or botanical must be provided');
+  }) : assert(
+         tonic != null || botanical != null,
+         'Either tonic or botanical must be provided',
+       );
 
   final Tonic? tonic;
   final Botanical? botanical;
   final bool isDispensing;
+  final int dosageMinutes;
   final bool isPaused;
   final VoidCallback onTap;
   final VoidCallback? onLongPress;
@@ -96,23 +100,23 @@ class _TonicBottleState extends State<TonicBottle>
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        // The bottle itself
-        GestureDetector(
-          key: TonicTestKeys.counterTonicBottle,
-          onTap: () {
-            Haptics.vibrate(HapticsType.medium);
-            widget.onTap();
-          },
-          onLongPress: widget.onLongPress != null
-              ? () {
-                  Haptics.vibrate(HapticsType.heavy);
-                  widget.onLongPress!();
-                }
-              : null,
-          child: AnimatedBuilder(
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      key: TonicTestKeys.counterTonicBottle,
+      onTap: () {
+        Haptics.vibrate(HapticsType.medium);
+        widget.onTap();
+      },
+      onLongPress: widget.onLongPress != null
+          ? () {
+              Haptics.vibrate(HapticsType.heavy);
+              widget.onLongPress!();
+            }
+          : null,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          AnimatedBuilder(
             animation: _glowAnimation,
             builder: (context, child) {
               return Container(
@@ -123,8 +127,9 @@ class _TonicBottleState extends State<TonicBottle>
                   boxShadow: widget.isDispensing
                       ? [
                           BoxShadow(
-                            color: widget.color
-                                .withValues(alpha: _glowAnimation.value * 0.5),
+                            color: widget.color.withValues(
+                              alpha: _glowAnimation.value * 0.5,
+                            ),
                             blurRadius: 20,
                             spreadRadius: 2,
                           ),
@@ -165,24 +170,22 @@ class _TonicBottleState extends State<TonicBottle>
               ],
             ),
           ),
-        ),
-        // Minimal CTA hint below the bottle
-        const SizedBox(height: 16),
-        AnimatedDefaultTextStyle(
-          duration: const Duration(milliseconds: 200),
-          style: GoogleFonts.sourceSans3(
-            fontSize: 12,
-            fontWeight: FontWeight.w400,
-            letterSpacing: 0.5,
-            color: widget.isDispensing || widget.isPaused
-                ? TonicColors.textMuted
-                : TonicColors.textSecondary,
+          // Playback label shares the bottle tap target.
+          const SizedBox(height: 16),
+          AnimatedDefaultTextStyle(
+            duration: const Duration(milliseconds: 200),
+            style: GoogleFonts.sourceSans3(
+              fontSize: 12,
+              fontWeight: FontWeight.w400,
+              letterSpacing: 0.5,
+              color: widget.isDispensing || widget.isPaused
+                  ? TonicColors.textMuted
+                  : TonicColors.textSecondary,
+            ),
+            child: Text(_getBottleLabel()),
           ),
-          child: Text(
-            _getBottleLabel(),
-          ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 
@@ -197,10 +200,7 @@ class _TonicBottleState extends State<TonicBottle>
               gradient: LinearGradient(
                 begin: Alignment.topCenter,
                 end: Alignment.bottomCenter,
-                colors: [
-                  TonicColors.surfaceLight,
-                  TonicColors.surface,
-                ],
+                colors: [TonicColors.surfaceLight, TonicColors.surface],
               ),
               border: Border.all(
                 color: widget.isDispensing
@@ -225,10 +225,7 @@ class _TonicBottleState extends State<TonicBottle>
               gradient: LinearGradient(
                 begin: Alignment.topCenter,
                 end: Alignment.bottomCenter,
-                colors: [
-                  TonicColors.glassHighlight,
-                  Colors.transparent,
-                ],
+                colors: [TonicColors.glassHighlight, Colors.transparent],
               ),
             ),
           ),
@@ -313,7 +310,9 @@ class _TonicBottleState extends State<TonicBottle>
                 width: 4,
                 height: height,
                 decoration: BoxDecoration(
-                  color: widget.color.withValues(alpha: 0.6 + (animValue * 0.4)),
+                  color: widget.color.withValues(
+                    alpha: 0.6 + (animValue * 0.4),
+                  ),
                   borderRadius: BorderRadius.circular(2),
                   boxShadow: [
                     BoxShadow(
@@ -365,13 +364,12 @@ class _TonicBottleState extends State<TonicBottle>
 
   /// Returns the appropriate label based on playback state
   String _getBottleLabel() {
-    if (widget.isPaused) {
-      return 'paused · hold to reset';
-    } else if (widget.isDispensing) {
-      return 'tap to pause';
-    } else {
-      return 'tap to dispense';
-    }
+    final sound =
+        widget.botanical?.botanicalType.name ??
+        '${widget.tonic!.noiseType.name} noise';
+    if (widget.isPaused) return 'Resume $sound · hold to reset';
+    if (widget.isDispensing) return 'Pause $sound';
+    return 'Play $sound · ${widget.dosageMinutes} min';
   }
 }
 
@@ -506,7 +504,11 @@ class _AlchemicalSparkPainter extends CustomPainter {
 
         // Spark bright core
         final sparkCorePaint = Paint()
-          ..color = Color.lerp(color, Colors.white, 0.5 + (0.3 * sparkIntensity))!;
+          ..color = Color.lerp(
+            color,
+            Colors.white,
+            0.5 + (0.3 * sparkIntensity),
+          )!;
         canvas.drawCircle(sparkPosition, 3, sparkCorePaint);
 
         // Spark center highlight (pure white dot)

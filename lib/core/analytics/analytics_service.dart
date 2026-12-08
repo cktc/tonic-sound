@@ -77,7 +77,7 @@ class AnalyticsService {
     track('app_installed', {
       'version': version,
       'platform': platform,
-      'install_source': installSource ?? 'organic',
+      'install_source': installSource ?? 'unknown',
       'campaign_id': campaignId,
       'install_timestamp': DateTime.now().toIso8601String(),
     });
@@ -88,7 +88,7 @@ class AnalyticsService {
     final people = _mixpanel?.getPeople();
     people?.set('install_version', version);
     people?.set('install_date', DateTime.now().toIso8601String());
-    people?.set('install_source', installSource ?? 'organic');
+    people?.set('install_source', installSource ?? 'unknown');
     people?.setOnce('first_seen', DateTime.now().toIso8601String());
   }
 
@@ -188,6 +188,7 @@ class AnalyticsService {
   void trackOnboardingCompleted({required String method}) {
     track('onboarding_completed', {
       'method': method,
+      'onboarding_complete': true,
       'onboarding_version': onboardingVersion,
     });
     track('onboarding_flow'); // Ends the timed event
@@ -285,6 +286,22 @@ class AnalyticsService {
       'stop_reason': stopReason,
     });
     track('playback_session'); // Ends the timed event
+  }
+
+  void trackPlaybackQualified({
+    required String soundId,
+    required SoundType soundType,
+    required int elapsedSeconds,
+    required int sessionNumber,
+    required DateTime qualifiedAt,
+  }) {
+    track('playback_qualified', {
+      'sound_id': soundId,
+      'sound_type': soundType.name,
+      'elapsed_seconds': elapsedSeconds,
+      'session_number': sessionNumber,
+      'listening_day': qualifiedAt.toIso8601String().split('T').first,
+    });
   }
 
   /// Track first playback completed (one-time activation event)

@@ -26,13 +26,11 @@ definitions:
     name: Run tests with coverage
     script: |
       flutter test --coverage
-    ignore_failure: true
 
   analyze_script: &analyze_script
     name: Flutter analyze
     script: |
       flutter analyze
-    ignore_failure: true
 
   # Build number from project age (minutes since first commit)
   # Benefits: No API dependencies, no race conditions, always increments

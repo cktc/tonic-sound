@@ -70,3 +70,6 @@ app.*.map.json
 
 # Python
 .venv/
+
+# Simulator instance registry
+logs/
